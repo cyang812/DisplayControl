@@ -63,13 +63,13 @@ public sealed class DisplayConfigNative : IDisplayTopologyGateway
         SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, SdcApply | topologyFlag);
     }
 
-    public IReadOnlyDictionary<string, MonitorEndpointInfo> QueryActiveMonitorEndpoints()
+    public IReadOnlyDictionary<string, IReadOnlyList<MonitorEndpointInfo>> QueryActiveMonitorEndpoints()
     {
-        var result = new Dictionary<string, MonitorEndpointInfo>(StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, List<MonitorEndpointInfo>>(StringComparer.OrdinalIgnoreCase);
         int err = GetDisplayConfigBufferSizes(QdcOnlyActivePaths, out uint numPaths, out uint numModes);
         if (err != 0 || numPaths == 0)
         {
-            return result;
+            return new Dictionary<string, IReadOnlyList<MonitorEndpointInfo>>(StringComparer.OrdinalIgnoreCase);
         }
 
         var paths = new DISPLAYCONFIG_PATH_INFO[numPaths];
@@ -77,7 +77,7 @@ public sealed class DisplayConfigNative : IDisplayTopologyGateway
         err = QueryDisplayConfig(QdcOnlyActivePaths, ref numPaths, paths, ref numModes, modes, IntPtr.Zero);
         if (err != 0)
         {
-            return result;
+            return new Dictionary<string, IReadOnlyList<MonitorEndpointInfo>>(StringComparer.OrdinalIgnoreCase);
         }
 
         for (int i = 0; i < numPaths; i++)
@@ -134,14 +134,20 @@ public sealed class DisplayConfigNative : IDisplayTopologyGateway
                 friendly = "内置屏幕";
             }
 
-            result[srcName.viewGdiDeviceName] = new MonitorEndpointInfo(
+            if (!result.TryGetValue(srcName.viewGdiDeviceName, out var list))
+            {
+                list = [];
+                result[srcName.viewGdiDeviceName] = list;
+            }
+
+            list.Add(new MonitorEndpointInfo(
                 srcName.viewGdiDeviceName,
                 friendly,
                 isInternal,
-                devicePath);
+                devicePath));
         }
 
-        return result;
+        return result.ToDictionary(kvp => kvp.Key, kvp => (IReadOnlyList<MonitorEndpointInfo>)kvp.Value, StringComparer.OrdinalIgnoreCase);
     }
 
     [StructLayout(LayoutKind.Sequential)]

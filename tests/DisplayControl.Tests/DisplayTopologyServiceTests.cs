@@ -36,7 +36,7 @@ public class DisplayTopologyServiceTests
 
         public void ApplyTopology(DisplayTopologyMode mode) => Current = mode;
 
-        public IReadOnlyDictionary<string, MonitorEndpointInfo> QueryActiveMonitorEndpoints()
-            => new Dictionary<string, MonitorEndpointInfo>();
+        public IReadOnlyDictionary<string, IReadOnlyList<MonitorEndpointInfo>> QueryActiveMonitorEndpoints()
+            => new Dictionary<string, IReadOnlyList<MonitorEndpointInfo>>();
     }
 }

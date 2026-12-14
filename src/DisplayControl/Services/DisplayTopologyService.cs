@@ -18,7 +18,7 @@ public sealed class DisplayTopologyService(IDisplayTopologyGateway gateway)
             : DisplayTopologyMode.Extend;
 
         gateway.ApplyTopology(next);
-        return next;
+        return gateway.QueryCurrentTopology();
     }
 
     public string GetHeroSubtitle(DisplayTopologyMode mode) => mode switch

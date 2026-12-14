@@ -21,6 +21,7 @@ public sealed class HotkeyRecorderBox : TextBox
         new PropertyMetadata(HotkeyAction.ToggleExtend));
 
     public event Action<HotkeyAction, HotkeyBinding>? HotkeyRecorded;
+    public event Action<bool>? RecordingStateChanged;
 
     public HotkeyBinding? Hotkey
     {
@@ -46,12 +47,14 @@ public sealed class HotkeyRecorderBox : TextBox
     protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
     {
         base.OnGotKeyboardFocus(e);
+        RecordingStateChanged?.Invoke(true);
         Text = "按下组合键...";
     }
 
     protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e)
     {
         base.OnLostKeyboardFocus(e);
+        RecordingStateChanged?.Invoke(false);
         RefreshDisplayText();
     }
 

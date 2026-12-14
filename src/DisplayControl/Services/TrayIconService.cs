@@ -1,11 +1,77 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using DisplayControl.Interop;
 
 namespace DisplayControl.Services;
+
+public enum TrayUpdateDecision
+{
+    NoChange,
+    ApplyNow,
+    DeferTooltip
+}
+
+public sealed class TrayUpdateGate(TimeSpan minTooltipInterval)
+{
+    private bool _initialized;
+    private bool _lastExtended;
+    private string _lastTooltip = string.Empty;
+    private DateTime _lastAppliedUtc = DateTime.MinValue;
+
+    public TrayUpdateDecision Evaluate(bool isExtended, string tooltip, DateTime nowUtc)
+    {
+        if (_initialized && _lastExtended == isExtended && string.Equals(_lastTooltip, tooltip, StringComparison.Ordinal))
+        {
+            return TrayUpdateDecision.NoChange;
+        }
+
+        if (!_initialized || _lastExtended != isExtended || (nowUtc - _lastAppliedUtc) >= minTooltipInterval)
+        {
+            _initialized = true;
+            _lastExtended = isExtended;
+            _lastTooltip = tooltip;
+            _lastAppliedUtc = nowUtc;
+            return TrayUpdateDecision.ApplyNow;
+        }
+
+        _lastTooltip = tooltip;
+        return TrayUpdateDecision.DeferTooltip;
+    }
+
+    public void RecordTooltipFlushed(DateTime nowUtc) => _lastAppliedUtc = nowUtc;
+}
+
+public sealed class WheelDeltaAccumulator
+{
+    private const int StandardNotchDelta = 120;
+    private static readonly TimeSpan IdleResetThreshold = TimeSpan.FromMilliseconds(500);
+
+    private int _remainder;
+    private DateTime _lastEventUtc = DateTime.MinValue;
+
+    public int Accumulate(int delta, DateTime nowUtc)
+    {
+        if (delta == 0)
+        {
+            return 0;
+        }
+
+        if ((nowUtc - _lastEventUtc) > IdleResetThreshold
+            || (_remainder != 0 && (delta > 0) != (_remainder > 0)))
+        {
+            _remainder = 0;
+        }
+
+        _lastEventUtc = nowUtc;
+        _remainder += delta;
+
+        int steps = _remainder / StandardNotchDelta;
+        _remainder %= StandardNotchDelta;
+        return steps;
+    }
+}
 
 public sealed class TrayIconService : IDisposable
 {
@@ -13,6 +79,10 @@ public sealed class TrayIconService : IDisposable
 
     private readonly HwndSource _hwndSource;
     private readonly TrayAndHotkeyNative.LowLevelMouseProc _mouseHookDelegate;
+    private readonly uint _taskbarCreatedMsg;
+    private readonly WheelDeltaAccumulator _wheelAccumulator = new();
+    private readonly TrayUpdateGate _updateGate = new(TimeSpan.FromMilliseconds(200));
+    private readonly DispatcherTimer _tooltipFlushTimer;
 
     private IntPtr _mouseHookHandle;
     private IntPtr _iconExtended;
@@ -34,15 +104,35 @@ public sealed class TrayIconService : IDisposable
         _hwndSource = hwndSource;
         _hwndSource.AddHook(WndProc);
 
+        _taskbarCreatedMsg = TrayAndHotkeyNative.RegisterWindowMessageW("TaskbarCreated");
         _iconExtended = CreateMonitorIcon(isExtended: true);
         _iconInternal = CreateMonitorIcon(isExtended: false);
         _lastExtendedState = initialExtended;
         _lastTooltip = initialTooltip;
 
+        _tooltipFlushTimer = new DispatcherTimer(
+            TimeSpan.FromMilliseconds(200),
+            DispatcherPriority.Background,
+            (_, _) => FlushDeferredTooltip(),
+            _hwndSource.Dispatcher);
+        _tooltipFlushTimer.Stop();
+
+        RegisterOrRestoreShellIcon();
+
+        _mouseHookDelegate = MouseHookCallback;
+        IntPtr hMod = TrayAndHotkeyNative.GetModuleHandleW(null);
+        _mouseHookHandle = TrayAndHotkeyNative.SetWindowsHookExW(TrayAndHotkeyNative.WhMouseLl, _mouseHookDelegate, hMod, 0);
+    }
+
+    public static bool IsTaskbarCreatedMessage(int msg, uint registeredTaskbarCreatedMsg)
+        => registeredTaskbarCreatedMsg != 0 && (uint)msg == registeredTaskbarCreatedMsg;
+
+    private void RegisterOrRestoreShellIcon()
+    {
         var nid = CreateNotifyData(
             TrayAndHotkeyNative.NifMessage | TrayAndHotkeyNative.NifIcon | TrayAndHotkeyNative.NifTip | TrayAndHotkeyNative.NifShowTip,
-            initialExtended ? _iconExtended : _iconInternal,
-            initialTooltip);
+            _lastExtendedState ? _iconExtended : _iconInternal,
+            _lastTooltip);
 
         _iconAdded = TrayAndHotkeyNative.Shell_NotifyIconW(TrayAndHotkeyNative.NimAdd, ref nid);
         if (_iconAdded)
@@ -50,20 +140,25 @@ public sealed class TrayIconService : IDisposable
             nid.uTimeoutOrVersion = TrayAndHotkeyNative.NotifyIconVersion4;
             _version4Active = TrayAndHotkeyNative.Shell_NotifyIconW(TrayAndHotkeyNative.NimSetVersion, ref nid);
         }
-
-        _mouseHookDelegate = MouseHookCallback;
-        IntPtr hMod = TrayAndHotkeyNative.GetModuleHandleW(null);
-        _mouseHookHandle = TrayAndHotkeyNative.SetWindowsHookExW(TrayAndHotkeyNative.WhMouseLl, _mouseHookDelegate, hMod, 0);
     }
 
     public void UpdateState(bool isExtended, string tooltip)
     {
-        if (_disposed || !_iconAdded)
+        if (_disposed)
         {
             return;
         }
 
-        if (_lastExtendedState == isExtended && string.Equals(_lastTooltip, tooltip, StringComparison.Ordinal))
+        if (!_iconAdded)
+        {
+            _lastExtendedState = isExtended;
+            _lastTooltip = tooltip;
+            RegisterOrRestoreShellIcon();
+            return;
+        }
+
+        var decision = _updateGate.Evaluate(isExtended, tooltip, DateTime.UtcNow);
+        if (decision == TrayUpdateDecision.NoChange)
         {
             return;
         }
@@ -76,7 +171,35 @@ public sealed class TrayIconService : IDisposable
         }
 
         _lastTooltip = tooltip;
-        var nid = CreateNotifyData(flags, isExtended ? _iconExtended : _iconInternal, tooltip);
+
+        if (decision == TrayUpdateDecision.ApplyNow)
+        {
+            _tooltipFlushTimer.Stop();
+            var nid = CreateNotifyData(flags, _lastExtendedState ? _iconExtended : _iconInternal, _lastTooltip);
+            TrayAndHotkeyNative.Shell_NotifyIconW(TrayAndHotkeyNative.NimModify, ref nid);
+        }
+        else
+        {
+            if (!_tooltipFlushTimer.IsEnabled)
+            {
+                _tooltipFlushTimer.Start();
+            }
+        }
+    }
+
+    private void FlushDeferredTooltip()
+    {
+        _tooltipFlushTimer.Stop();
+        if (_disposed || !_iconAdded)
+        {
+            return;
+        }
+
+        _updateGate.RecordTooltipFlushed(DateTime.UtcNow);
+        var nid = CreateNotifyData(
+            TrayAndHotkeyNative.NifTip | TrayAndHotkeyNative.NifShowTip,
+            _lastExtendedState ? _iconExtended : _iconInternal,
+            _lastTooltip);
         TrayAndHotkeyNative.Shell_NotifyIconW(TrayAndHotkeyNative.NimModify, ref nid);
     }
 
@@ -119,6 +242,13 @@ public sealed class TrayIconService : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (IsTaskbarCreatedMessage(msg, _taskbarCreatedMsg))
+        {
+            _iconAdded = false;
+            RegisterOrRestoreShellIcon();
+            return IntPtr.Zero;
+        }
+
         if (msg == TrayAndHotkeyNative.WmAppTrayCallback)
         {
             int eventCode = (ushort)(lParam.ToInt64() & 0xFFFF);
@@ -172,17 +302,13 @@ public sealed class TrayIconService : IDisposable
             if (TryGetIconRect() is { } rect && rect.Contains(hookStruct.pt))
             {
                 short wheelDelta = (short)((hookStruct.mouseData >> 16) & 0xFFFF);
-                int steps = wheelDelta / 120;
-                if (steps == 0 && wheelDelta != 0)
-                {
-                    steps = wheelDelta > 0 ? 1 : -1;
-                }
-
+                int steps = _wheelAccumulator.Accumulate(wheelDelta, DateTime.UtcNow);
                 if (steps != 0)
                 {
                     _hwndSource.Dispatcher.BeginInvoke(() => WheelDeltaSteps?.Invoke(steps));
-                    return new IntPtr(1);
                 }
+
+                return new IntPtr(1);
             }
         }
 
@@ -307,6 +433,7 @@ public sealed class TrayIconService : IDisposable
         }
 
         _disposed = true;
+        _tooltipFlushTimer.Stop();
 
         if (_mouseHookHandle != IntPtr.Zero)
         {

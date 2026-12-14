@@ -65,7 +65,8 @@ public partial class App : Application
             _brightnessCoordinator,
             configService,
             startupService,
-            _hotkeyService);
+            _hotkeyService,
+            exitAction: () => Shutdown(0));
 
         var initialMode = topologyService.GetCurrentMode();
         _trayIconService = new TrayIconService(
@@ -155,14 +156,7 @@ public partial class App : Application
         _flyoutWindow ??= new FlyoutWindow(_mainViewModel);
 
         _ = _mainViewModel.RefreshFromSystemAsync();
-
-        if (!_flyoutWindow.IsVisible)
-        {
-            _flyoutWindow.Show();
-        }
-
-        WindowBackdropHelper.PositionNearTray(_flyoutWindow, _trayIconService?.TryGetIconRect());
-        _flyoutWindow.Activate();
+        _flyoutWindow.ShowNearTray(_trayIconService?.TryGetIconRect());
     }
 
     private void ShowTrayContextMenu()

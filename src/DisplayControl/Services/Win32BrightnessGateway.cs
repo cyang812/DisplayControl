@@ -38,8 +38,7 @@ public sealed class Win32BrightnessGateway(IDisplayTopologyGateway topologyGatew
                     return true;
                 }
 
-                endpoints.TryGetValue(mi.szDevice, out var endpoint);
-                if (endpoint is { IsInternal: true })
+                if (MonitorEndpointResolver.IsPurelyInternalSource(endpoints, mi.szDevice))
                 {
                     return true;
                 }
@@ -55,6 +54,7 @@ public sealed class Win32BrightnessGateway(IDisplayTopologyGateway topologyGatew
                     return true;
                 }
 
+                int externalIdxOnSource = 0;
                 for (int i = 0; i < count; i++)
                 {
                     var phys = physArray[i];
@@ -66,6 +66,7 @@ public sealed class Win32BrightnessGateway(IDisplayTopologyGateway topologyGatew
                             out uint maxRaw)
                         && maxRaw > 0)
                     {
+                        var endpoint = MonitorEndpointResolver.ResolveExternalEndpoint(endpoints, mi.szDevice, externalIdxOnSource++);
                         var idBase = !string.IsNullOrWhiteSpace(endpoint?.DevicePath)
                             ? endpoint.DevicePath
                             : mi.szDevice;

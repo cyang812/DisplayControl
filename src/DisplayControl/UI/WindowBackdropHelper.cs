@@ -5,6 +5,29 @@ using DisplayControl.Interop;
 
 namespace DisplayControl.UI;
 
+public sealed class FlyoutAnchorTracker
+{
+    public TrayAndHotkeyNative.RECT? LastAnchorRect { get; private set; }
+
+    public void CaptureAnchor(TrayAndHotkeyNative.RECT? trayIconRect)
+    {
+        if (trayIconRect is { } r && r.Right > r.Left && r.Bottom > r.Top)
+        {
+            LastAnchorRect = r;
+            return;
+        }
+
+        TrayAndHotkeyNative.GetCursorPos(out var pt);
+        LastAnchorRect = new TrayAndHotkeyNative.RECT
+        {
+            Left = pt.X - 8,
+            Top = pt.Y - 8,
+            Right = pt.X + 8,
+            Bottom = pt.Y + 8
+        };
+    }
+}
+
 public static class WindowBackdropHelper
 {
     private const uint SwpNoSize = 0x0001;

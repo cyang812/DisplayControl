@@ -61,6 +61,19 @@ public sealed class ExternalSliderViewModel : ObservableObject
             _suppressCallback = false;
         }
     }
+
+    internal void ApplyTargetBrightness(int brightness)
+    {
+        var clamped = BrightnessNormalizer.ClampPercent(brightness);
+        if (_brightness == clamped)
+        {
+            _onUserChanged(Id, clamped);
+        }
+        else
+        {
+            Brightness = clamped;
+        }
+    }
 }
 
 public sealed class PresetItemViewModel : ObservableObject
@@ -291,6 +304,7 @@ public sealed class MainViewModel : ObservableObject
     public ICommand SetStep2Command { get; }
     public ICommand SetStep5Command { get; }
     public ICommand SetStep10Command { get; }
+    public ICommand ExitApplicationCommand { get; }
 
     public MainViewModel(
         DisplayTopologyService topologyService,
@@ -298,7 +312,8 @@ public sealed class MainViewModel : ObservableObject
         ConfigService configService,
         StartupService startupService,
         IHotkeyService hotkeyService,
-        Action<Action>? uiMarshaller = null)
+        Action<Action>? uiMarshaller = null,
+        Action? exitAction = null)
     {
         _topologyService = topologyService;
         _brightnessCoordinator = brightnessCoordinator;
@@ -333,6 +348,7 @@ public sealed class MainViewModel : ObservableObject
         SetStep2Command = new RelayCommand(() => StepPercent = 2);
         SetStep5Command = new RelayCommand(() => StepPercent = 5);
         SetStep10Command = new RelayCommand(() => StepPercent = 10);
+        ExitApplicationCommand = new RelayCommand(() => exitAction?.Invoke());
     }
 
     public async Task RefreshFromSystemAsync()
@@ -353,8 +369,21 @@ public sealed class MainViewModel : ObservableObject
     public void ApplyMode(DisplayTopologyMode mode)
     {
         _topologyService.SetMode(mode);
-        CurrentMode = mode;
-        _ = _brightnessCoordinator.RefreshAsync(mode);
+        var actual = _topologyService.GetCurrentMode();
+        CurrentMode = actual;
+        _ = _brightnessCoordinator.RefreshAsync(actual);
+    }
+
+    public void SetHotkeyRecordingActive(bool active)
+    {
+        if (active)
+        {
+            _hotkeyService.Suspend();
+        }
+        else
+        {
+            _hotkeyService.Resume();
+        }
     }
 
     public void AdjustExternalBySteps(int steps)
@@ -445,12 +474,21 @@ public sealed class MainViewModel : ObservableObject
         var preset = _config.Presets[index];
         foreach (var ext in ExternalMonitors)
         {
-            ext.Brightness = preset.ExternalBrightness;
+            ext.ApplyTargetBrightness(preset.ExternalBrightness);
         }
 
         if (_isInternalAvailable)
         {
-            InternalBrightness = preset.InternalBrightness;
+            var clampedInt = BrightnessNormalizer.ClampPercent(preset.InternalBrightness);
+            if (_internalBrightness == clampedInt)
+            {
+                _brightnessCoordinator.SetInternalBrightness(clampedInt);
+                StateSummaryChanged?.Invoke();
+            }
+            else
+            {
+                InternalBrightness = clampedInt;
+            }
         }
     }
 

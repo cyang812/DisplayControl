@@ -18,6 +18,8 @@ public interface IHotkeyService : IDisposable
     event Action<HotkeyAction>? HotkeyPressed;
     IReadOnlySet<HotkeyAction> ConflictedActions { get; }
     void ApplyBindings(AppConfig config);
+    void Suspend();
+    void Resume();
 }
 
 public sealed class HotkeyService : IHotkeyService
@@ -25,6 +27,8 @@ public sealed class HotkeyService : IHotkeyService
     private readonly HwndSource _hwndSource;
     private readonly HashSet<HotkeyAction> _registered = [];
     private readonly HashSet<HotkeyAction> _conflicted = [];
+    private AppConfig? _lastConfig;
+    private bool _suspended;
     private bool _disposed;
 
     public event Action<HotkeyAction>? HotkeyPressed;
@@ -41,6 +45,7 @@ public sealed class HotkeyService : IHotkeyService
     public void ApplyBindings(AppConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
+        _lastConfig = config;
         if (_disposed)
         {
             return;
@@ -49,11 +54,41 @@ public sealed class HotkeyService : IHotkeyService
         UnregisterAll();
         _conflicted.Clear();
 
+        if (_suspended)
+        {
+            return;
+        }
+
         TryBind(HotkeyAction.ToggleExtend, config.ToggleExtendHotkey);
         TryBind(HotkeyAction.ExternalBrightnessUp, config.ExternalUpHotkey);
         TryBind(HotkeyAction.ExternalBrightnessDown, config.ExternalDownHotkey);
         TryBind(HotkeyAction.InternalBrightnessUp, config.InternalUpHotkey);
         TryBind(HotkeyAction.InternalBrightnessDown, config.InternalDownHotkey);
+    }
+
+    public void Suspend()
+    {
+        if (_disposed || _suspended)
+        {
+            return;
+        }
+
+        _suspended = true;
+        UnregisterAll();
+    }
+
+    public void Resume()
+    {
+        if (_disposed || !_suspended)
+        {
+            return;
+        }
+
+        _suspended = false;
+        if (_lastConfig is not null)
+        {
+            ApplyBindings(_lastConfig);
+        }
     }
 
     private void TryBind(HotkeyAction action, HotkeyBinding? binding)

@@ -421,6 +421,11 @@
                             Content="← 返回"
                             Command="{Binding CloseSettingsCommand}"
                             Style="{StaticResource PillButtonStyle}" />
+                    <Button DockPanel.Dock="Right"
+                            Content="退出"
+                            Command="{Binding ExitApplicationCommand}"
+                            Foreground="#FCA5A5"
+                            Style="{StaticResource PillButtonStyle}" />
                     <TextBlock Text="偏好与快捷键设置"
                                FontSize="13.5"
                                FontWeight="SemiBold"
@@ -492,7 +497,8 @@
                             <ui:HotkeyRecorderBox DockPanel.Dock="Right"
                                                   ActionType="{x:Static svc:HotkeyAction.ToggleExtend}"
                                                   Hotkey="{Binding ToggleExtendHotkey}"
-                                                  HotkeyRecorded="OnHotkeyRecorded" />
+                                                  HotkeyRecorded="OnHotkeyRecorded"
+                                                  RecordingStateChanged="OnHotkeyRecordingStateChanged" />
                             <TextBlock Text="占用冲突" DockPanel.Dock="Right" Foreground="#F87171" FontSize="11"
                                        VerticalAlignment="Center" Margin="0,0,6,0"
                                        Visibility="{Binding HasToggleExtendConflict, Converter={StaticResource BoolToVis}}" />
@@ -503,7 +509,8 @@
                             <ui:HotkeyRecorderBox DockPanel.Dock="Right"
                                                   ActionType="{x:Static svc:HotkeyAction.ExternalBrightnessUp}"
                                                   Hotkey="{Binding ExternalUpHotkey}"
-                                                  HotkeyRecorded="OnHotkeyRecorded" />
+                                                  HotkeyRecorded="OnHotkeyRecorded"
+                                                  RecordingStateChanged="OnHotkeyRecordingStateChanged" />
                             <TextBlock Text="占用冲突" DockPanel.Dock="Right" Foreground="#F87171" FontSize="11"
                                        VerticalAlignment="Center" Margin="0,0,6,0"
                                        Visibility="{Binding HasExternalUpConflict, Converter={StaticResource BoolToVis}}" />
@@ -514,7 +521,8 @@
                             <ui:HotkeyRecorderBox DockPanel.Dock="Right"
                                                   ActionType="{x:Static svc:HotkeyAction.ExternalBrightnessDown}"
                                                   Hotkey="{Binding ExternalDownHotkey}"
-                                                  HotkeyRecorded="OnHotkeyRecorded" />
+                                                  HotkeyRecorded="OnHotkeyRecorded"
+                                                  RecordingStateChanged="OnHotkeyRecordingStateChanged" />
                             <TextBlock Text="占用冲突" DockPanel.Dock="Right" Foreground="#F87171" FontSize="11"
                                        VerticalAlignment="Center" Margin="0,0,6,0"
                                        Visibility="{Binding HasExternalDownConflict, Converter={StaticResource BoolToVis}}" />
@@ -525,7 +533,8 @@
                             <ui:HotkeyRecorderBox DockPanel.Dock="Right"
                                                   ActionType="{x:Static svc:HotkeyAction.InternalBrightnessUp}"
                                                   Hotkey="{Binding InternalUpHotkey}"
-                                                  HotkeyRecorded="OnHotkeyRecorded" />
+                                                  HotkeyRecorded="OnHotkeyRecorded"
+                                                  RecordingStateChanged="OnHotkeyRecordingStateChanged" />
                             <TextBlock Text="占用冲突" DockPanel.Dock="Right" Foreground="#F87171" FontSize="11"
                                        VerticalAlignment="Center" Margin="0,0,6,0"
                                        Visibility="{Binding HasInternalUpConflict, Converter={StaticResource BoolToVis}}" />
@@ -536,7 +545,8 @@
                             <ui:HotkeyRecorderBox DockPanel.Dock="Right"
                                                   ActionType="{x:Static svc:HotkeyAction.InternalBrightnessDown}"
                                                   Hotkey="{Binding InternalDownHotkey}"
-                                                  HotkeyRecorded="OnHotkeyRecorded" />
+                                                  HotkeyRecorded="OnHotkeyRecorded"
+                                                  RecordingStateChanged="OnHotkeyRecordingStateChanged" />
                             <TextBlock Text="占用冲突" DockPanel.Dock="Right" Foreground="#F87171" FontSize="11"
                                        VerticalAlignment="Center" Margin="0,0,6,0"
                                        Visibility="{Binding HasInternalDownConflict, Converter={StaticResource BoolToVis}}" />

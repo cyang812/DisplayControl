@@ -23,6 +23,8 @@ public sealed class BrightnessCoordinator : IAsyncDisposable
     private readonly object _refreshLock = new();
 
     private CancellationTokenSource? _activeRefreshCts;
+    private long _refreshGeneration;
+    private bool _disposed;
     private volatile BrightnessSnapshot _current = new(null, [], false);
 
     public event Action<BrightnessSnapshot>? StateChanged;
@@ -42,16 +44,22 @@ public sealed class BrightnessCoordinator : IAsyncDisposable
 
     public async Task RefreshAsync(DisplayTopologyMode mode, CancellationToken ct = default)
     {
-        CancellationTokenSource linkedCts;
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        CancellationToken token;
+        long generation;
+
         lock (_refreshLock)
         {
-            _activeRefreshCts?.Cancel();
-            _activeRefreshCts?.Dispose();
-            _activeRefreshCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            linkedCts = _activeRefreshCts;
-        }
+            if (_disposed)
+            {
+                return;
+            }
 
-        var token = linkedCts.Token;
+            _activeRefreshCts?.Cancel();
+            _activeRefreshCts = linkedCts;
+            generation = ++_refreshGeneration;
+            token = linkedCts.Token;
+        }
 
         try
         {
@@ -59,38 +67,73 @@ public sealed class BrightnessCoordinator : IAsyncDisposable
                 mode == DisplayTopologyMode.External ? null : _gateway.GetInternalBrightnessPercent(), token)
                 .ConfigureAwait(false);
 
+            if (!IsGenerationCurrent(generation))
+            {
+                return;
+            }
+
             if (mode == DisplayTopologyMode.Internal)
             {
                 await Task.Run(_gateway.ReleaseExternalHandles, token).ConfigureAwait(false);
-                Publish(new BrightnessSnapshot(internalPct, [], false));
+                PublishIfCurrent(generation, new BrightnessSnapshot(internalPct, [], false));
                 return;
             }
 
             var externals = await Task.Run(_gateway.ProbeExternalMonitors, token).ConfigureAwait(false);
-            if (externals.Count > 0 || _retryDelays.Length == 0)
+            if (!IsGenerationCurrent(generation))
             {
-                Publish(new BrightnessSnapshot(internalPct, externals, false));
+                if (externals.Count > 0)
+                {
+                    await Task.Run(_gateway.ReleaseExternalHandles, CancellationToken.None).ConfigureAwait(false);
+                }
+
                 return;
             }
 
-            Publish(new BrightnessSnapshot(internalPct, [], true));
+            if (externals.Count > 0 || _retryDelays.Length == 0)
+            {
+                PublishIfCurrent(generation, new BrightnessSnapshot(internalPct, externals, false));
+                return;
+            }
+
+            PublishIfCurrent(generation, new BrightnessSnapshot(internalPct, [], true));
 
             foreach (var delay in _retryDelays)
             {
                 await Task.Delay(delay, token).ConfigureAwait(false);
                 externals = await Task.Run(_gateway.ProbeExternalMonitors, token).ConfigureAwait(false);
+                if (!IsGenerationCurrent(generation))
+                {
+                    if (externals.Count > 0)
+                    {
+                        await Task.Run(_gateway.ReleaseExternalHandles, CancellationToken.None).ConfigureAwait(false);
+                    }
+
+                    return;
+                }
+
                 if (externals.Count > 0)
                 {
-                    Publish(new BrightnessSnapshot(internalPct, externals, false));
+                    PublishIfCurrent(generation, new BrightnessSnapshot(internalPct, externals, false));
                     return;
                 }
             }
 
-            Publish(new BrightnessSnapshot(internalPct, [], false));
+            PublishIfCurrent(generation, new BrightnessSnapshot(internalPct, [], false));
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             // Superseded by a newer RefreshAsync call.
+        }
+        finally
+        {
+            lock (_refreshLock)
+            {
+                if (ReferenceEquals(_activeRefreshCts, linkedCts))
+                {
+                    _activeRefreshCts = null;
+                }
+            }
         }
     }
 
@@ -134,9 +177,26 @@ public sealed class BrightnessCoordinator : IAsyncDisposable
         return ValueTask.CompletedTask;
     }
 
-    private void Publish(BrightnessSnapshot snapshot)
+    private bool IsGenerationCurrent(long generation)
     {
-        _current = snapshot;
+        lock (_refreshLock)
+        {
+            return !_disposed && generation == _refreshGeneration;
+        }
+    }
+
+    private void PublishIfCurrent(long generation, BrightnessSnapshot snapshot)
+    {
+        lock (_refreshLock)
+        {
+            if (_disposed || generation != _refreshGeneration)
+            {
+                return;
+            }
+
+            _current = snapshot;
+        }
+
         StateChanged?.Invoke(snapshot);
     }
 
@@ -144,8 +204,14 @@ public sealed class BrightnessCoordinator : IAsyncDisposable
     {
         lock (_refreshLock)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _refreshGeneration++;
             _activeRefreshCts?.Cancel();
-            _activeRefreshCts?.Dispose();
             _activeRefreshCts = null;
         }
 

@@ -172,8 +172,8 @@ public class MainViewModelTests
         public DisplayTopologyMode Current { get; set; }
         public DisplayTopologyMode QueryCurrentTopology() => Current;
         public void ApplyTopology(DisplayTopologyMode mode) => Current = mode;
-        public IReadOnlyDictionary<string, MonitorEndpointInfo> QueryActiveMonitorEndpoints()
-            => new Dictionary<string, MonitorEndpointInfo>();
+        public IReadOnlyDictionary<string, IReadOnlyList<MonitorEndpointInfo>> QueryActiveMonitorEndpoints()
+            => new Dictionary<string, IReadOnlyList<MonitorEndpointInfo>>();
     }
 
     private sealed class FakeBrightnessGateway : IBrightnessHardwareGateway
@@ -214,6 +214,8 @@ public class MainViewModelTests
         public HashSet<HotkeyAction> SimulatedConflicts { get; } = [];
         public IReadOnlySet<HotkeyAction> ConflictedActions => SimulatedConflicts;
         public void ApplyBindings(AppConfig config) { }
+        public void Suspend() { }
+        public void Resume() { }
         public void Dispose() { }
     }
 }
