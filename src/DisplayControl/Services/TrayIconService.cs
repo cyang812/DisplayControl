@@ -15,7 +15,10 @@ public sealed class TrayIconService : IDisposable
     private readonly TrayAndHotkeyNative.LowLevelMouseProc _mouseHookDelegate;
 
     private IntPtr _mouseHookHandle;
-    private IntPtr _currentIconHandle;
+    private IntPtr _iconExtended;
+    private IntPtr _iconInternal;
+    private bool _lastExtendedState;
+    private string _lastTooltip = string.Empty;
     private bool _iconAdded;
     private bool _version4Active;
     private bool _disposed;
@@ -31,10 +34,14 @@ public sealed class TrayIconService : IDisposable
         _hwndSource = hwndSource;
         _hwndSource.AddHook(WndProc);
 
-        _currentIconHandle = CreateMonitorIcon(initialExtended);
+        _iconExtended = CreateMonitorIcon(isExtended: true);
+        _iconInternal = CreateMonitorIcon(isExtended: false);
+        _lastExtendedState = initialExtended;
+        _lastTooltip = initialTooltip;
+
         var nid = CreateNotifyData(
             TrayAndHotkeyNative.NifMessage | TrayAndHotkeyNative.NifIcon | TrayAndHotkeyNative.NifTip | TrayAndHotkeyNative.NifShowTip,
-            _currentIconHandle,
+            initialExtended ? _iconExtended : _iconInternal,
             initialTooltip);
 
         _iconAdded = TrayAndHotkeyNative.Shell_NotifyIconW(TrayAndHotkeyNative.NimAdd, ref nid);
@@ -56,20 +63,21 @@ public sealed class TrayIconService : IDisposable
             return;
         }
 
-        IntPtr newIcon = CreateMonitorIcon(isExtended);
-        var nid = CreateNotifyData(
-            TrayAndHotkeyNative.NifIcon | TrayAndHotkeyNative.NifTip | TrayAndHotkeyNative.NifShowTip,
-            newIcon,
-            tooltip);
-
-        TrayAndHotkeyNative.Shell_NotifyIconW(TrayAndHotkeyNative.NimModify, ref nid);
-
-        if (_currentIconHandle != IntPtr.Zero)
+        if (_lastExtendedState == isExtended && string.Equals(_lastTooltip, tooltip, StringComparison.Ordinal))
         {
-            TrayAndHotkeyNative.DestroyIcon(_currentIconHandle);
+            return;
         }
 
-        _currentIconHandle = newIcon;
+        uint flags = TrayAndHotkeyNative.NifTip | TrayAndHotkeyNative.NifShowTip;
+        if (_lastExtendedState != isExtended)
+        {
+            flags |= TrayAndHotkeyNative.NifIcon;
+            _lastExtendedState = isExtended;
+        }
+
+        _lastTooltip = tooltip;
+        var nid = CreateNotifyData(flags, isExtended ? _iconExtended : _iconInternal, tooltip);
+        TrayAndHotkeyNative.Shell_NotifyIconW(TrayAndHotkeyNative.NimModify, ref nid);
     }
 
     public TrayAndHotkeyNative.RECT? TryGetIconRect()
@@ -184,30 +192,77 @@ public sealed class TrayIconService : IDisposable
     private static IntPtr CreateMonitorIcon(bool isExtended)
     {
         const int size = 32;
-        var visual = new DrawingVisual();
-        using (var dc = visual.RenderOpen())
+        var pixels = new byte[size * size * 4];
+
+        void SetPixel(int x, int y, byte r, byte g, byte b, byte a = 255)
         {
-            var framePen = new Pen(new SolidColorBrush(Color.FromRgb(235, 240, 248)), 2.2);
-            var screenFill = isExtended
-                ? new SolidColorBrush(Color.FromArgb(95, 59, 130, 246))
-                : new SolidColorBrush(Color.FromArgb(40, 156, 163, 175));
-
-            dc.DrawRoundedRectangle(screenFill, framePen, new Rect(3, 5, 22, 16), 3, 3);
-            dc.DrawLine(framePen, new Point(14, 21), new Point(14, 26));
-            dc.DrawLine(framePen, new Point(9, 26), new Point(19, 26));
-
-            var badgeBrush = isExtended
-                ? new SolidColorBrush(Color.FromRgb(59, 130, 246))
-                : new SolidColorBrush(Color.FromRgb(107, 114, 128));
-            var badgeBorder = new Pen(new SolidColorBrush(Color.FromRgb(24, 26, 32)), 1.5);
-            dc.DrawEllipse(badgeBrush, badgeBorder, new Point(25, 22), 5, 5);
+            if ((uint)x >= size || (uint)y >= size) return;
+            int idx = (y * size + x) * 4;
+            pixels[idx + 0] = (byte)(b * a / 255);
+            pixels[idx + 1] = (byte)(g * a / 255);
+            pixels[idx + 2] = (byte)(r * a / 255);
+            pixels[idx + 3] = a;
         }
 
-        var rtb = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
-        rtb.Render(visual);
+        // Screen interior fill (x: 4..23, y: 6..19)
+        for (int y = 6; y <= 19; y++)
+        {
+            for (int x = 4; x <= 23; x++)
+            {
+                if (isExtended)
+                    SetPixel(x, y, 59, 130, 246, 95);
+                else
+                    SetPixel(x, y, 156, 163, 175, 45);
+            }
+        }
 
-        var pixels = new byte[size * size * 4];
-        rtb.CopyPixels(pixels, size * 4, 0);
+        // Screen border (x: 3..24, y: 5..20, 2px thick)
+        for (int x = 3; x <= 24; x++)
+        {
+            SetPixel(x, 5, 235, 240, 248);
+            SetPixel(x, 6, 235, 240, 248);
+            SetPixel(x, 19, 235, 240, 248);
+            SetPixel(x, 20, 235, 240, 248);
+        }
+        for (int y = 5; y <= 20; y++)
+        {
+            SetPixel(3, y, 235, 240, 248);
+            SetPixel(4, y, 235, 240, 248);
+            SetPixel(23, y, 235, 240, 248);
+            SetPixel(24, y, 235, 240, 248);
+        }
+
+        // Monitor stand neck & base
+        for (int y = 21; y <= 25; y++)
+        {
+            SetPixel(13, y, 235, 240, 248);
+            SetPixel(14, y, 235, 240, 248);
+        }
+        for (int x = 8; x <= 19; x++)
+        {
+            SetPixel(x, 25, 235, 240, 248);
+            SetPixel(x, 26, 235, 240, 248);
+        }
+
+        // Status badge circle centered at (25, 22), radius 5.2
+        for (int y = 16; y <= 28; y++)
+        {
+            for (int x = 19; x <= 31; x++)
+            {
+                double dist = Math.Sqrt((x - 25.0) * (x - 25.0) + (y - 22.0) * (y - 22.0));
+                if (dist <= 4.3)
+                {
+                    if (isExtended)
+                        SetPixel(x, y, 59, 130, 246);
+                    else
+                        SetPixel(x, y, 107, 114, 128);
+                }
+                else if (dist <= 5.6)
+                {
+                    SetPixel(x, y, 24, 26, 32);
+                }
+            }
+        }
 
         var bmi = new TrayAndHotkeyNative.BITMAPINFOHEADER
         {
@@ -268,10 +323,16 @@ public sealed class TrayIconService : IDisposable
             _iconAdded = false;
         }
 
-        if (_currentIconHandle != IntPtr.Zero)
+        if (_iconExtended != IntPtr.Zero)
         {
-            TrayAndHotkeyNative.DestroyIcon(_currentIconHandle);
-            _currentIconHandle = IntPtr.Zero;
+            TrayAndHotkeyNative.DestroyIcon(_iconExtended);
+            _iconExtended = IntPtr.Zero;
+        }
+
+        if (_iconInternal != IntPtr.Zero)
+        {
+            TrayAndHotkeyNative.DestroyIcon(_iconInternal);
+            _iconInternal = IntPtr.Zero;
         }
     }
 }
