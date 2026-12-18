@@ -3,6 +3,5 @@ obj/
 .vs/
 .superpowers/
 publish/
-controlmymonitor/
 *.user
 *.suo
