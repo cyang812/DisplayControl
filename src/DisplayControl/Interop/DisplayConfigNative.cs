@@ -23,6 +23,15 @@ public sealed class DisplayConfigNative : IDisplayTopologyGateway
     private const uint OutputTechDisplayPortEmbedded = 11;
     private const uint OutputTechUdiEmbedded = 13;
 
+    private const uint DisplayDeviceAttachedToDesktop = 0x00000001;
+    private const uint DisplayDevicePrimaryDevice = 0x00000004;
+    private const int EnumCurrentSettings = -1;
+    private const uint DmPosition = 0x00000020;
+    private const uint CdsUpdateRegistry = 0x00000001;
+    private const uint CdsSetPrimary = 0x00000010;
+    private const uint CdsNoReset = 0x10000000;
+    private const int DispChangeSuccessful = 0;
+
     public DisplayTopologyMode QueryCurrentTopology()
     {
         int err = GetDisplayConfigBufferSizes(QdcDatabaseCurrent, out uint numPaths, out uint numModes);
@@ -150,6 +159,67 @@ public sealed class DisplayConfigNative : IDisplayTopologyGateway
         return result.ToDictionary(kvp => kvp.Key, kvp => (IReadOnlyList<MonitorEndpointInfo>)kvp.Value, StringComparer.OrdinalIgnoreCase);
     }
 
+    public IReadOnlyList<DesktopDisplaySource> QueryDesktopDisplaySources()
+    {
+        TryQueryDesktopDisplaySources(out var list);
+        return list;
+    }
+
+    private static bool TryQueryDesktopDisplaySources(out List<DesktopDisplaySource> list)
+    {
+        list = [];
+        bool allReadable = true;
+        var dd = new DISPLAY_DEVICEW { cb = Marshal.SizeOf<DISPLAY_DEVICEW>() };
+
+        for (uint i = 0; EnumDisplayDevicesW(null, i, ref dd, 0); i++)
+        {
+            if (PrimaryDisplayLayoutCalculator.IsEligibleDesktopDisplayFlags(dd.StateFlags)
+                && !string.IsNullOrWhiteSpace(dd.DeviceName))
+            {
+                var dm = new DEVMODEW { dmSize = (ushort)Marshal.SizeOf<DEVMODEW>() };
+                if (EnumDisplaySettingsExW(dd.DeviceName, EnumCurrentSettings, ref dm, 0))
+                {
+                    bool isPrimary = (dd.StateFlags & DisplayDevicePrimaryDevice) != 0;
+                    list.Add(new DesktopDisplaySource(dd.DeviceName.Trim(), dm.dmPositionX, dm.dmPositionY, isPrimary));
+                }
+                else
+                {
+                    allReadable = false;
+                }
+            }
+
+            dd = new DISPLAY_DEVICEW { cb = Marshal.SizeOf<DISPLAY_DEVICEW>() };
+        }
+
+        return allReadable;
+    }
+
+    public bool TrySetPrimaryDisplay(string targetGdiDeviceName)
+    {
+        if (!TryQueryDesktopDisplaySources(out var sources))
+        {
+            return false;
+        }
+
+        return PrimaryDisplayLayoutCalculator.TryApplyTransaction(
+            sources,
+            targetGdiDeviceName,
+            stage: item =>
+            {
+                var dm = new DEVMODEW
+                {
+                    dmSize = (ushort)Marshal.SizeOf<DEVMODEW>(),
+                    dmFields = DmPosition,
+                    dmPositionX = item.NewPositionX,
+                    dmPositionY = item.NewPositionY
+                };
+
+                uint flags = CdsUpdateRegistry | CdsNoReset | (item.SetAsPrimary ? CdsSetPrimary : 0u);
+                return ChangeDisplaySettingsExW(item.GdiDeviceName, ref dm, IntPtr.Zero, flags, IntPtr.Zero) == DispChangeSuccessful;
+            },
+            commit: () => ChangeDisplaySettingsExCommit(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero) == DispChangeSuccessful);
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct LUID
     {
@@ -271,4 +341,68 @@ public sealed class DisplayConfigNative : IDisplayTopologyGateway
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int DisplayConfigGetDeviceInfo(ref DISPLAYCONFIG_TARGET_DEVICE_NAME requestPacket);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DISPLAY_DEVICEW
+    {
+        public int cb;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceString;
+        public uint StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceID;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceKey;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DEVMODEW
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmDeviceName;
+        public ushort dmSpecVersion;
+        public ushort dmDriverVersion;
+        public ushort dmSize;
+        public ushort dmDriverExtra;
+        public uint dmFields;
+        public int dmPositionX;
+        public int dmPositionY;
+        public uint dmDisplayOrientation;
+        public uint dmDisplayFixedOutput;
+        public short dmColor;
+        public short dmDuplex;
+        public short dmYResolution;
+        public short dmTTOption;
+        public short dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmFormName;
+        public ushort dmLogPixels;
+        public uint dmBitsPerPel;
+        public uint dmPelsWidth;
+        public uint dmPelsHeight;
+        public uint dmDisplayFlags;
+        public uint dmDisplayFrequency;
+        public uint dmICMMethod;
+        public uint dmICMIntent;
+        public uint dmMediaType;
+        public uint dmDitherType;
+        public uint dmReserved1;
+        public uint dmReserved2;
+        public uint dmPanningWidth;
+        public uint dmPanningHeight;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplayDevicesW(string? lpDevice, uint iDevNum, ref DISPLAY_DEVICEW lpDisplayDevice, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplaySettingsExW(string lpszDeviceName, int iModeNum, ref DEVMODEW lpDevMode, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int ChangeDisplaySettingsExW(string lpszDeviceName, ref DEVMODEW lpDevMode, IntPtr hwnd, uint dwflags, IntPtr lParam);
+
+    [DllImport("user32.dll", EntryPoint = "ChangeDisplaySettingsExW", CharSet = CharSet.Unicode)]
+    private static extern int ChangeDisplaySettingsExCommit(string? lpszDeviceName, IntPtr lpDevMode, IntPtr hwnd, uint dwflags, IntPtr lParam);
 }

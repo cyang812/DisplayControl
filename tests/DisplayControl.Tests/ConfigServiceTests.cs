@@ -16,6 +16,7 @@ public class ConfigServiceTests
 
             Assert.Equal(5, cfg.StepPercent);
             Assert.Equal("Ctrl+Alt+E", cfg.ToggleExtendHotkey.DisplayText);
+            Assert.Equal("Ctrl+Alt+P", cfg.TogglePrimaryHotkey.DisplayText);
             Assert.Equal("Ctrl+Alt+Up", cfg.ExternalUpHotkey.DisplayText);
             Assert.Equal("Ctrl+Alt+Down", cfg.ExternalDownHotkey.DisplayText);
             Assert.True(cfg.InternalUpHotkey.IsEmpty);
@@ -70,6 +71,33 @@ public class ConfigServiceTests
             Assert.Equal(100, reloaded.Presets[0].ExternalBrightness);
             Assert.Equal(0, reloaded.Presets[0].InternalBrightness);
             Assert.False(File.Exists(path + ".tmp"));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Load_LegacyV1JsonWithoutTogglePrimaryHotkey_PopulatesDefaultCtrlAltP_WhileClearedStaysEmpty()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"dc-test-{Guid.NewGuid():N}")).FullName;
+        var path = Path.Combine(dir, "config.json");
+        try
+        {
+            File.WriteAllText(path, """{"StepPercent": 5}""");
+            var svc = new ConfigService(path);
+
+            var upgraded = svc.Load();
+            Assert.False(upgraded.TogglePrimaryHotkey.IsEmpty);
+            Assert.Equal("Ctrl+Alt+P", upgraded.TogglePrimaryHotkey.DisplayText);
+
+            upgraded.TogglePrimaryHotkey = HotkeyBinding.Empty();
+            svc.Save(upgraded);
+
+            var reloaded = svc.Load();
+            Assert.True(reloaded.TogglePrimaryHotkey.IsEmpty);
+            Assert.Equal("未绑定", reloaded.TogglePrimaryHotkey.DisplayText);
         }
         finally
         {

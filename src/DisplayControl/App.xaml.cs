@@ -115,6 +115,9 @@ public partial class App : Application
             case HotkeyAction.ToggleExtend:
                 _mainViewModel.ExecuteToggleExtend();
                 break;
+            case HotkeyAction.TogglePrimaryDisplay:
+                _mainViewModel.ExecuteCyclePrimary();
+                break;
             case HotkeyAction.ExternalBrightnessUp:
                 _mainViewModel.AdjustExternalBySteps(+1);
                 break;
@@ -185,6 +188,24 @@ public partial class App : Application
         AddModeMenuItem(menu, "仅外接屏幕", DisplayTopologyMode.External);
         AddModeMenuItem(menu, "复制", DisplayTopologyMode.Clone);
         menu.Items.Add(new Separator());
+
+        if (_mainViewModel.ShowPrimaryControls)
+        {
+            foreach (var screen in _mainViewModel.ActiveScreens)
+            {
+                var gdi = screen.GdiDeviceName;
+                var primaryItem = new MenuItem
+                {
+                    Header = $"主屏幕：{screen.FriendlyName}",
+                    IsCheckable = true,
+                    IsChecked = screen.IsPrimary
+                };
+                primaryItem.Click += (_, _) => _mainViewModel.ExecuteSetPrimary(gdi);
+                menu.Items.Add(primaryItem);
+            }
+
+            menu.Items.Add(new Separator());
+        }
 
         foreach (var preset in _mainViewModel.Presets)
         {

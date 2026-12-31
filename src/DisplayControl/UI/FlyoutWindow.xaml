@@ -75,6 +75,24 @@
             </Style.Triggers>
         </Style>
 
+        <!-- Primary Display Badge & Action Button -->
+        <Style x:Key="PrimaryBadgeBorderStyle" TargetType="Border">
+            <Setter Property="Background" Value="#2E3B82F6" />
+            <Setter Property="BorderBrush" Value="#6660A5FA" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Padding" Value="6,1.5" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style x:Key="SetPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+            <Setter Property="Padding" Value="7,1.5" />
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="Foreground" Value="#D1D5DB" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="ToolTip" Value="保持多屏相对排布不变，将此屏幕设为主显示器" />
+        </Style>
+
         <!-- Modern Win11 Slider -->
         <Style x:Key="ModernSliderStyle" TargetType="Slider">
             <Setter Property="Minimum" Value="0" />
@@ -329,8 +347,20 @@
                                                    Text="{Binding BrightnessText}"
                                                    Foreground="#93C5FD"
                                                    FontWeight="SemiBold"
-                                                   FontSize="12" />
-                                        <TextBlock FontSize="12.5" Foreground="#E5E7EB" TextTrimming="CharacterEllipsis">
+                                                   FontSize="12"
+                                                   VerticalAlignment="Center"
+                                                   Margin="8,0,0,0" />
+                                        <Border DockPanel.Dock="Right"
+                                                Style="{StaticResource PrimaryBadgeBorderStyle}"
+                                                Visibility="{Binding ShowPrimaryBadge, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="★ 主屏" FontSize="10.5" FontWeight="SemiBold" Foreground="#93C5FD" />
+                                        </Border>
+                                        <Button DockPanel.Dock="Right"
+                                                Content="设为主屏"
+                                                Command="{Binding SetPrimaryCommand}"
+                                                Style="{StaticResource SetPrimaryButtonStyle}"
+                                                Visibility="{Binding ShowSetPrimaryButton, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock FontSize="12.5" Foreground="#E5E7EB" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
                                             <Run Text="🖥️ " />
                                             <Run Text="{Binding Name, Mode=OneWay}" />
                                         </TextBlock>
@@ -356,8 +386,23 @@
                             <TextBlock DockPanel.Dock="Right"
                                        Text="{Binding ExternalStatusHint}"
                                        Foreground="#9CA3AF"
-                                       FontSize="11.5" />
-                            <TextBlock Text="🖥️ 外接显示器" FontSize="12.5" Foreground="#9CA3AF" />
+                                       FontSize="11.5"
+                                       VerticalAlignment="Center"
+                                       Margin="8,0,0,0" />
+                            <Border DockPanel.Dock="Right"
+                                    Style="{StaticResource PrimaryBadgeBorderStyle}"
+                                    Visibility="{Binding ShowPlaceholderPrimaryBadge, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="★ 主屏" FontSize="10.5" FontWeight="SemiBold" Foreground="#93C5FD" />
+                            </Border>
+                            <Button DockPanel.Dock="Right"
+                                    Content="设为主屏"
+                                    Command="{Binding SetPlaceholderPrimaryCommand}"
+                                    Style="{StaticResource SetPrimaryButtonStyle}"
+                                    Visibility="{Binding ShowPlaceholderSetPrimaryButton, Converter={StaticResource BoolToVis}}" />
+                            <TextBlock FontSize="12.5" Foreground="#9CA3AF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                <Run Text="🖥️ " />
+                                <Run Text="{Binding ExternalPlaceholderTitle, Mode=OneWay}" />
+                            </TextBlock>
                         </DockPanel>
                         <Slider Style="{StaticResource ModernSliderStyle}" Value="0" IsEnabled="False" />
                     </StackPanel>
@@ -377,8 +422,20 @@
                                        Text="{Binding InternalStatusText}"
                                        Foreground="#93C5FD"
                                        FontWeight="SemiBold"
-                                       FontSize="12" />
-                            <TextBlock Text="💻 内置屏幕" FontSize="12.5" Foreground="#E5E7EB" />
+                                       FontSize="12"
+                                       VerticalAlignment="Center"
+                                       Margin="8,0,0,0" />
+                            <Border DockPanel.Dock="Right"
+                                    Style="{StaticResource PrimaryBadgeBorderStyle}"
+                                    Visibility="{Binding ShowInternalPrimaryBadge, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="★ 主屏" FontSize="10.5" FontWeight="SemiBold" Foreground="#93C5FD" />
+                            </Border>
+                            <Button DockPanel.Dock="Right"
+                                    Content="设为主屏"
+                                    Command="{Binding SetInternalPrimaryCommand}"
+                                    Style="{StaticResource SetPrimaryButtonStyle}"
+                                    Visibility="{Binding ShowSetInternalPrimaryButton, Converter={StaticResource BoolToVis}}" />
+                            <TextBlock Text="💻 内置屏幕" FontSize="12.5" Foreground="#E5E7EB" VerticalAlignment="Center" />
                         </DockPanel>
                         <Slider Style="{StaticResource ModernSliderStyle}"
                                 IsEnabled="{Binding IsInternalAvailable}"
@@ -503,6 +560,18 @@
                                        VerticalAlignment="Center" Margin="0,0,6,0"
                                        Visibility="{Binding HasToggleExtendConflict, Converter={StaticResource BoolToVis}}" />
                             <TextBlock Text="切换扩展 / 仅内置" FontSize="12" VerticalAlignment="Center" />
+                        </DockPanel>
+
+                        <DockPanel Margin="0,0,0,5">
+                            <ui:HotkeyRecorderBox DockPanel.Dock="Right"
+                                                  ActionType="{x:Static svc:HotkeyAction.TogglePrimaryDisplay}"
+                                                  Hotkey="{Binding TogglePrimaryHotkey}"
+                                                  HotkeyRecorded="OnHotkeyRecorded"
+                                                  RecordingStateChanged="OnHotkeyRecordingStateChanged" />
+                            <TextBlock Text="占用冲突" DockPanel.Dock="Right" Foreground="#F87171" FontSize="11"
+                                       VerticalAlignment="Center" Margin="0,0,6,0"
+                                       Visibility="{Binding HasTogglePrimaryConflict, Converter={StaticResource BoolToVis}}" />
+                            <TextBlock Text="切换主屏幕" FontSize="12" VerticalAlignment="Center" />
                         </DockPanel>
 
                         <DockPanel Margin="0,0,0,5">
