@@ -22,6 +22,15 @@ public partial class FlyoutWindow : Window
         InitializeComponent();
         DataContext = viewModel;
 
+        viewModel.PrimaryDisplaySwitched += () =>
+        {
+            if (IsVisible)
+            {
+                LastDeactivatedUtc = DateTime.UtcNow;
+                Hide();
+            }
+        };
+
         SourceInitialized += (_, _) => WindowBackdropHelper.ApplyWin11FlyoutChrome(this);
         SizeChanged += (_, e) =>
         {
