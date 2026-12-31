@@ -9,17 +9,28 @@ namespace DisplayControl.ViewModels;
 public sealed class ExternalSliderViewModel : ObservableObject
 {
     private readonly Action<string, int> _onUserChanged;
+    private readonly Action<string> _onSetPrimary;
+    private string _gdiDeviceName;
     private string _name;
     private int _brightness;
+    private bool _canSwitchPrimary;
+    private bool _isPrimary;
     private bool _suppressCallback;
 
     public string Id { get; }
+
+    public string GdiDeviceName => _gdiDeviceName;
 
     public string Name
     {
         get => _name;
         set => SetProperty(ref _name, value);
     }
+
+    public bool IsPrimary => _isPrimary;
+    public bool ShowPrimaryBadge => _canSwitchPrimary && _isPrimary;
+    public bool ShowSetPrimaryButton => _canSwitchPrimary && !_isPrimary;
+    public ICommand SetPrimaryCommand { get; }
 
     public int Brightness
     {
@@ -40,25 +51,73 @@ public sealed class ExternalSliderViewModel : ObservableObject
 
     public string BrightnessText => $"{_brightness}%";
 
-    public ExternalSliderViewModel(string id, string name, int initialBrightness, Action<string, int> onUserChanged)
+    public ExternalSliderViewModel(
+        string id,
+        string gdiDeviceName,
+        string name,
+        int initialBrightness,
+        Action<string, int> onUserChanged,
+        Action<string> onSetPrimary)
     {
         Id = id;
+        _gdiDeviceName = gdiDeviceName;
         _name = name;
         _brightness = BrightnessNormalizer.ClampPercent(initialBrightness);
         _onUserChanged = onUserChanged;
+        _onSetPrimary = onSetPrimary;
+        SetPrimaryCommand = new RelayCommand(() =>
+        {
+            if (!string.IsNullOrWhiteSpace(_gdiDeviceName))
+            {
+                _onSetPrimary(_gdiDeviceName);
+            }
+        });
     }
 
-    internal void SetFromHardware(string name, int brightness)
+    internal void SetFromHardware(string gdiDeviceName, string name, int brightness)
     {
         _suppressCallback = true;
         try
         {
+            if (!string.IsNullOrWhiteSpace(gdiDeviceName))
+            {
+                _gdiDeviceName = gdiDeviceName;
+            }
+
             Name = name;
             Brightness = brightness;
         }
         finally
         {
             _suppressCallback = false;
+        }
+    }
+
+    internal void UpdatePrimaryState(string gdiDeviceName, bool canSwitchPrimary, bool isPrimary)
+    {
+        if (!string.IsNullOrWhiteSpace(gdiDeviceName))
+        {
+            _gdiDeviceName = gdiDeviceName;
+        }
+
+        bool changed = false;
+        if (_canSwitchPrimary != canSwitchPrimary)
+        {
+            _canSwitchPrimary = canSwitchPrimary;
+            changed = true;
+        }
+
+        if (_isPrimary != isPrimary)
+        {
+            _isPrimary = isPrimary;
+            OnPropertyChanged(nameof(IsPrimary));
+            changed = true;
+        }
+
+        if (changed)
+        {
+            OnPropertyChanged(nameof(ShowPrimaryBadge));
+            OnPropertyChanged(nameof(ShowSetPrimaryButton));
         }
     }
 
@@ -154,6 +213,7 @@ public sealed class MainViewModel : ObservableObject
 
     private AppConfig _config;
     private DisplayTopologyMode _currentMode = DisplayTopologyMode.Extend;
+    private IReadOnlyList<ActiveScreenTarget> _activeScreens = [];
     private string? _lastKnownExternalName;
     private bool _isMoreModesExpanded;
     private bool _isSettingsOpen;
@@ -165,9 +225,11 @@ public sealed class MainViewModel : ObservableObject
     private bool _suppressStartupWrite;
 
     public event Action? StateSummaryChanged;
+    public event Action? PrimaryDisplaySwitched;
 
     public ObservableCollection<ExternalSliderViewModel> ExternalMonitors { get; } = [];
     public ObservableCollection<PresetItemViewModel> Presets { get; } = [];
+    public IReadOnlyList<ActiveScreenTarget> ActiveScreens => _activeScreens;
 
     public DisplayTopologyMode CurrentMode
     {
@@ -182,6 +244,7 @@ public sealed class MainViewModel : ObservableObject
                 OnPropertyChanged(nameof(IsModeExtend));
                 OnPropertyChanged(nameof(IsModeExternal));
                 OnPropertyChanged(nameof(IsModeClone));
+                NotifyPrimaryPropertiesChanged();
                 StateSummaryChanged?.Invoke();
             }
         }
@@ -212,7 +275,30 @@ public sealed class MainViewModel : ObservableObject
 
     public bool HasActiveExternalMonitor => ExternalMonitors.Count > 0;
     public bool ShowExternalPlaceholder => ExternalMonitors.Count == 0;
-    public string ExternalStatusHint => _isProbingExternal ? "正在连接外接显示器..." : "当前未启用外接屏";
+
+    private ActiveScreenTarget? PrimaryInternalTarget => _activeScreens.FirstOrDefault(s => s.IsInternal);
+    private ActiveScreenTarget? FallbackExternalTarget => _activeScreens.FirstOrDefault(s => !s.IsInternal);
+
+    public bool ShowPrimaryControls => _currentMode == DisplayTopologyMode.Extend && _activeScreens.Count >= 2;
+
+    public bool IsInternalPrimary => PrimaryInternalTarget?.IsPrimary ?? false;
+    public bool ShowInternalPrimaryBadge => ShowPrimaryControls && PrimaryInternalTarget is { IsPrimary: true };
+    public bool ShowSetInternalPrimaryButton => ShowPrimaryControls && PrimaryInternalTarget is { IsPrimary: false };
+
+    public string ExternalPlaceholderTitle =>
+        _currentMode == DisplayTopologyMode.Extend && FallbackExternalTarget is { } ext
+            ? ext.FriendlyName
+            : "外接显示器";
+
+    public string ExternalStatusHint =>
+        _isProbingExternal
+            ? "正在连接外接显示器..."
+            : (_currentMode == DisplayTopologyMode.Extend && FallbackExternalTarget is not null
+                ? "不支持软件调光"
+                : "当前未启用外接屏");
+
+    public bool ShowPlaceholderPrimaryBadge => ShowPrimaryControls && ShowExternalPlaceholder && FallbackExternalTarget is { IsPrimary: true };
+    public bool ShowPlaceholderSetPrimaryButton => ShowPrimaryControls && ShowExternalPlaceholder && FallbackExternalTarget is { IsPrimary: false };
 
     public int InternalBrightness
     {
@@ -282,12 +368,14 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public HotkeyBinding ToggleExtendHotkey => _config.ToggleExtendHotkey;
+    public HotkeyBinding TogglePrimaryHotkey => _config.TogglePrimaryHotkey;
     public HotkeyBinding ExternalUpHotkey => _config.ExternalUpHotkey;
     public HotkeyBinding ExternalDownHotkey => _config.ExternalDownHotkey;
     public HotkeyBinding InternalUpHotkey => _config.InternalUpHotkey;
     public HotkeyBinding InternalDownHotkey => _config.InternalDownHotkey;
 
     public bool HasToggleExtendConflict => _hotkeyService.ConflictedActions.Contains(HotkeyAction.ToggleExtend);
+    public bool HasTogglePrimaryConflict => _hotkeyService.ConflictedActions.Contains(HotkeyAction.TogglePrimaryDisplay);
     public bool HasExternalUpConflict => _hotkeyService.ConflictedActions.Contains(HotkeyAction.ExternalBrightnessUp);
     public bool HasExternalDownConflict => _hotkeyService.ConflictedActions.Contains(HotkeyAction.ExternalBrightnessDown);
     public bool HasInternalUpConflict => _hotkeyService.ConflictedActions.Contains(HotkeyAction.InternalBrightnessUp);
@@ -299,6 +387,8 @@ public sealed class MainViewModel : ObservableObject
     public ICommand SelectExtendModeCommand { get; }
     public ICommand SelectExternalModeCommand { get; }
     public ICommand SelectCloneModeCommand { get; }
+    public ICommand SetInternalPrimaryCommand { get; }
+    public ICommand SetPlaceholderPrimaryCommand { get; }
     public ICommand OpenSettingsCommand { get; }
     public ICommand CloseSettingsCommand { get; }
     public ICommand SetStep2Command { get; }
@@ -339,6 +429,20 @@ public sealed class MainViewModel : ObservableObject
         SelectExtendModeCommand = new RelayCommand(() => ApplyMode(DisplayTopologyMode.Extend));
         SelectExternalModeCommand = new RelayCommand(() => ApplyMode(DisplayTopologyMode.External));
         SelectCloneModeCommand = new RelayCommand(() => ApplyMode(DisplayTopologyMode.Clone));
+        SetInternalPrimaryCommand = new RelayCommand(() =>
+        {
+            if (PrimaryInternalTarget is { } internalTarget)
+            {
+                ExecuteSetPrimary(internalTarget.GdiDeviceName);
+            }
+        });
+        SetPlaceholderPrimaryCommand = new RelayCommand(() =>
+        {
+            if (FallbackExternalTarget is { } extTarget)
+            {
+                ExecuteSetPrimary(extTarget.GdiDeviceName);
+            }
+        });
         OpenSettingsCommand = new RelayCommand(() =>
         {
             SyncStartupStateFromRegistry();
@@ -355,14 +459,24 @@ public sealed class MainViewModel : ObservableObject
     {
         SyncStartupStateFromRegistry();
         var mode = _topologyService.GetCurrentMode();
-        _uiMarshaller(() => CurrentMode = mode);
+        var screens = _topologyService.GetActiveScreenTargets();
+        _uiMarshaller(() =>
+        {
+            _activeScreens = screens;
+            CurrentMode = mode;
+            UpdateKnownExternalNameFromScreens(screens);
+            NotifyPrimaryPropertiesChanged();
+        });
         await _brightnessCoordinator.RefreshAsync(mode);
     }
 
     public void ExecuteToggleExtend()
     {
         var next = _topologyService.ToggleExtendInternal();
+        _activeScreens = _topologyService.GetActiveScreenTargets();
         CurrentMode = next;
+        UpdateKnownExternalNameFromScreens(_activeScreens);
+        NotifyPrimaryPropertiesChanged();
         _ = _brightnessCoordinator.RefreshAsync(next);
     }
 
@@ -370,8 +484,47 @@ public sealed class MainViewModel : ObservableObject
     {
         _topologyService.SetMode(mode);
         var actual = _topologyService.GetCurrentMode();
+        _activeScreens = _topologyService.GetActiveScreenTargets();
         CurrentMode = actual;
+        UpdateKnownExternalNameFromScreens(_activeScreens);
+        NotifyPrimaryPropertiesChanged();
         _ = _brightnessCoordinator.RefreshAsync(actual);
+    }
+
+    public void ExecuteSetPrimary(string gdiDeviceName)
+    {
+        bool switched = _topologyService.SetPrimaryScreen(gdiDeviceName);
+        var mode = _topologyService.GetCurrentMode();
+        var screens = _topologyService.GetActiveScreenTargets();
+        _uiMarshaller(() =>
+        {
+            _activeScreens = screens;
+            CurrentMode = mode;
+            NotifyPrimaryPropertiesChanged();
+            if (switched)
+            {
+                PrimaryDisplaySwitched?.Invoke();
+                StateSummaryChanged?.Invoke();
+            }
+        });
+    }
+
+    public void ExecuteCyclePrimary()
+    {
+        bool switched = _topologyService.CyclePrimaryScreen();
+        var mode = _topologyService.GetCurrentMode();
+        var screens = _topologyService.GetActiveScreenTargets();
+        _uiMarshaller(() =>
+        {
+            _activeScreens = screens;
+            CurrentMode = mode;
+            NotifyPrimaryPropertiesChanged();
+            if (switched)
+            {
+                PrimaryDisplaySwitched?.Invoke();
+                StateSummaryChanged?.Invoke();
+            }
+        });
     }
 
     public void SetHotkeyRecordingActive(bool active)
@@ -419,6 +572,9 @@ public sealed class MainViewModel : ObservableObject
             case HotkeyAction.ToggleExtend:
                 _config.ToggleExtendHotkey = binding;
                 break;
+            case HotkeyAction.TogglePrimaryDisplay:
+                _config.TogglePrimaryHotkey = binding;
+                break;
             case HotkeyAction.ExternalBrightnessUp:
                 _config.ExternalUpHotkey = binding;
                 break;
@@ -437,11 +593,13 @@ public sealed class MainViewModel : ObservableObject
         _hotkeyService.ApplyBindings(_config);
 
         OnPropertyChanged(nameof(ToggleExtendHotkey));
+        OnPropertyChanged(nameof(TogglePrimaryHotkey));
         OnPropertyChanged(nameof(ExternalUpHotkey));
         OnPropertyChanged(nameof(ExternalDownHotkey));
         OnPropertyChanged(nameof(InternalUpHotkey));
         OnPropertyChanged(nameof(InternalDownHotkey));
         OnPropertyChanged(nameof(HasToggleExtendConflict));
+        OnPropertyChanged(nameof(HasTogglePrimaryConflict));
         OnPropertyChanged(nameof(HasExternalUpConflict));
         OnPropertyChanged(nameof(HasExternalDownConflict));
         OnPropertyChanged(nameof(HasInternalUpConflict));
@@ -561,7 +719,7 @@ public sealed class MainViewModel : ObservableObject
                 for (int i = 0; i < snapshot.ExternalMonitors.Count; i++)
                 {
                     var src = snapshot.ExternalMonitors[i];
-                    ExternalMonitors[i].SetFromHardware(src.FriendlyName, src.CurrentPercent);
+                    ExternalMonitors[i].SetFromHardware(src.GdiDeviceName, src.FriendlyName, src.CurrentPercent);
                 }
             }
             else
@@ -571,25 +729,66 @@ public sealed class MainViewModel : ObservableObject
                 {
                     ExternalMonitors.Add(new ExternalSliderViewModel(
                         src.Id,
+                        src.GdiDeviceName,
                         src.FriendlyName,
                         src.CurrentPercent,
                         (id, pct) =>
                         {
                             _brightnessCoordinator.SetExternalBrightness(id, pct);
                             StateSummaryChanged?.Invoke();
-                        }));
+                        },
+                        ExecuteSetPrimary));
                 }
             }
 
             OnPropertyChanged(nameof(HasActiveExternalMonitor));
             OnPropertyChanged(nameof(ShowExternalPlaceholder));
-            OnPropertyChanged(nameof(ExternalStatusHint));
+            NotifyPrimaryPropertiesChanged();
             StateSummaryChanged?.Invoke();
         }
         finally
         {
             _suppressHardwareWrite = false;
         }
+    }
+
+    private void UpdateKnownExternalNameFromScreens(IReadOnlyList<ActiveScreenTarget> screens)
+    {
+        var ext = screens.FirstOrDefault(s => !s.IsInternal && !string.IsNullOrWhiteSpace(s.FriendlyName) && s.FriendlyName != "外接显示器");
+        if (ext is not null && _lastKnownExternalName != ext.FriendlyName)
+        {
+            _lastKnownExternalName = ext.FriendlyName;
+            OnPropertyChanged(nameof(HeroTitle));
+        }
+    }
+
+    private void NotifyPrimaryPropertiesChanged()
+    {
+        bool canSwitch = ShowPrimaryControls;
+        var externalScreens = _activeScreens.Where(s => !s.IsInternal).ToList();
+
+        for (int i = 0; i < ExternalMonitors.Count; i++)
+        {
+            var item = ExternalMonitors[i];
+            var matched = !string.IsNullOrWhiteSpace(item.GdiDeviceName)
+                ? externalScreens.FirstOrDefault(s => string.Equals(s.GdiDeviceName, item.GdiDeviceName, StringComparison.OrdinalIgnoreCase))
+                : (i < externalScreens.Count ? externalScreens[i] : null);
+
+            item.UpdatePrimaryState(
+                matched?.GdiDeviceName ?? item.GdiDeviceName,
+                canSwitch && matched is not null,
+                matched?.IsPrimary ?? false);
+        }
+
+        OnPropertyChanged(nameof(ActiveScreens));
+        OnPropertyChanged(nameof(ShowPrimaryControls));
+        OnPropertyChanged(nameof(IsInternalPrimary));
+        OnPropertyChanged(nameof(ShowInternalPrimaryBadge));
+        OnPropertyChanged(nameof(ShowSetInternalPrimaryButton));
+        OnPropertyChanged(nameof(ExternalPlaceholderTitle));
+        OnPropertyChanged(nameof(ExternalStatusHint));
+        OnPropertyChanged(nameof(ShowPlaceholderPrimaryBadge));
+        OnPropertyChanged(nameof(ShowPlaceholderSetPrimaryButton));
     }
 
     private void SyncStartupStateFromRegistry()

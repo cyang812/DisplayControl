@@ -92,6 +92,84 @@ public class MainViewModelTests
         Assert.True(ctxSync.Vm.HasToggleExtendConflict);
     }
 
+    [Fact]
+    public async Task PrimaryDisplayControls_InExtendMode_ReflectStateSwitchPrimaryAndRaiseEvent()
+    {
+        var ext = new ExternalMonitorInfo("GSM7706#0", "LG HDR 4K", 100, 50, @"\\.\DISPLAY2");
+        ActiveScreenTarget[] screens =
+        [
+            new(@"\\.\DISPLAY1", "内置屏幕", IsInternal: true, IsPrimary: true),
+            new(@"\\.\DISPLAY2", "LG HDR 4K", IsInternal: false, IsPrimary: false)
+        ];
+        await using var ctx = TestHarness.Create(DisplayTopologyMode.Extend, 80, [ext], screens);
+        bool switchedRaised = false;
+        ctx.Vm.PrimaryDisplaySwitched += () => switchedRaised = true;
+
+        await ctx.Vm.RefreshFromSystemAsync();
+
+        Assert.True(ctx.Vm.ShowPrimaryControls);
+        Assert.True(ctx.Vm.ShowInternalPrimaryBadge);
+        Assert.False(ctx.Vm.ShowSetInternalPrimaryButton);
+        Assert.False(ctx.Vm.ExternalMonitors[0].ShowPrimaryBadge);
+        Assert.True(ctx.Vm.ExternalMonitors[0].ShowSetPrimaryButton);
+
+        ctx.Vm.ExternalMonitors[0].SetPrimaryCommand.Execute(null);
+
+        Assert.True(switchedRaised);
+        Assert.True(ctx.Vm.ExternalMonitors[0].IsPrimary);
+        Assert.False(ctx.Vm.IsInternalPrimary);
+        Assert.True(ctx.Vm.ShowSetInternalPrimaryButton);
+    }
+
+    [Fact]
+    public async Task PrimaryDisplayControls_OutsideExtendOrWhenSetPrimaryFails_HidesControlsAndPreservesActualState()
+    {
+        var ext = new ExternalMonitorInfo("GSM7706#0", "LG HDR 4K", 100, 50, @"\\.\DISPLAY2");
+        ActiveScreenTarget[] screens =
+        [
+            new(@"\\.\DISPLAY1", "内置屏幕", IsInternal: true, IsPrimary: true),
+            new(@"\\.\DISPLAY2", "LG HDR 4K", IsInternal: false, IsPrimary: false)
+        ];
+        await using var ctx = TestHarness.Create(DisplayTopologyMode.Clone, 80, [ext], screens);
+        await ctx.Vm.RefreshFromSystemAsync();
+
+        Assert.False(ctx.Vm.ShowPrimaryControls);
+        Assert.False(ctx.Vm.ExternalMonitors[0].ShowPrimaryBadge);
+        Assert.False(ctx.Vm.ExternalMonitors[0].ShowSetPrimaryButton);
+
+        ctx.TopologyGateway.RejectPrimaryChange = true;
+        ctx.Vm.ApplyMode(DisplayTopologyMode.Extend);
+        await ctx.Vm.RefreshFromSystemAsync();
+
+        bool switchedRaised = false;
+        ctx.Vm.PrimaryDisplaySwitched += () => switchedRaised = true;
+        ctx.Vm.ExternalMonitors[0].SetPrimaryCommand.Execute(null);
+
+        Assert.False(switchedRaised);
+        Assert.True(ctx.Vm.IsInternalPrimary);
+        Assert.False(ctx.Vm.ExternalMonitors[0].IsPrimary);
+    }
+
+    [Fact]
+    public async Task PrimaryDisplayControls_WhenExternalMonitorLacksDdc_ExposesPrimaryControlsOnPlaceholderCard()
+    {
+        ActiveScreenTarget[] screens =
+        [
+            new(@"\\.\DISPLAY1", "内置屏幕", IsInternal: true, IsPrimary: true),
+            new(@"\\.\DISPLAY2", "Portable USB-C Display", IsInternal: false, IsPrimary: false)
+        ];
+        await using var ctx = TestHarness.Create(DisplayTopologyMode.Extend, 80, externals: [], screens);
+        await ctx.Vm.RefreshFromSystemAsync();
+
+        Assert.True(ctx.Vm.ShowExternalPlaceholder);
+        Assert.Equal("Portable USB-C Display", ctx.Vm.ExternalPlaceholderTitle);
+        Assert.Equal("不支持软件调光", ctx.Vm.ExternalStatusHint);
+        Assert.True(ctx.Vm.ShowPlaceholderSetPrimaryButton);
+
+        ctx.Vm.SetPlaceholderPrimaryCommand.Execute(null);
+        Assert.True(ctx.Vm.ShowPlaceholderPrimaryBadge);
+    }
+
     private sealed class TestHarness : IAsyncDisposable, IDisposable
     {
         private readonly string _tempDir;
@@ -127,11 +205,12 @@ public class MainViewModelTests
         public static TestHarness Create(
             DisplayTopologyMode mode,
             int? internalBrightness,
-            IReadOnlyList<ExternalMonitorInfo> externals)
+            IReadOnlyList<ExternalMonitorInfo> externals,
+            IReadOnlyList<ActiveScreenTarget>? screens = null)
         {
             var tempDir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"dc-vm-{Guid.NewGuid():N}")).FullName;
             var cfgSvc = new ConfigService(Path.Combine(tempDir, "config.json"));
-            var topoGw = new FakeTopologyGateway { Current = mode };
+            var topoGw = FakeTopologyGateway.FromScreens(mode, screens ?? []);
             var topoSvc = new DisplayTopologyService(topoGw);
             var hwGw = new FakeBrightnessGateway
             {
@@ -170,14 +249,55 @@ public class MainViewModelTests
     private sealed class FakeTopologyGateway : IDisplayTopologyGateway
     {
         public DisplayTopologyMode Current { get; set; }
+        public bool RejectPrimaryChange { get; set; }
+        public List<DesktopDisplaySource> Sources { get; } = [];
+        public Dictionary<string, IReadOnlyList<MonitorEndpointInfo>> Endpoints { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public static FakeTopologyGateway FromScreens(DisplayTopologyMode mode, IReadOnlyList<ActiveScreenTarget> screens)
+        {
+            var gw = new FakeTopologyGateway { Current = mode };
+            int idx = 0;
+            foreach (var s in screens)
+            {
+                int posX = s.IsPrimary ? 0 : (++idx * 1920);
+                gw.Sources.Add(new DesktopDisplaySource(s.GdiDeviceName, posX, 0, s.IsPrimary));
+                gw.Endpoints[s.GdiDeviceName] = [new MonitorEndpointInfo(s.GdiDeviceName, s.FriendlyName, s.IsInternal)];
+            }
+
+            return gw;
+        }
+
         public DisplayTopologyMode QueryCurrentTopology() => Current;
         public void ApplyTopology(DisplayTopologyMode mode) => Current = mode;
-        public IReadOnlyDictionary<string, IReadOnlyList<MonitorEndpointInfo>> QueryActiveMonitorEndpoints()
-            => new Dictionary<string, IReadOnlyList<MonitorEndpointInfo>>();
+        public IReadOnlyDictionary<string, IReadOnlyList<MonitorEndpointInfo>> QueryActiveMonitorEndpoints() => Endpoints;
+        public IReadOnlyList<DesktopDisplaySource> QueryDesktopDisplaySources() => Sources;
 
-        public IReadOnlyList<DesktopDisplaySource> QueryDesktopDisplaySources() => [];
+        public bool TrySetPrimaryDisplay(string targetGdiDeviceName)
+        {
+            if (RejectPrimaryChange)
+            {
+                return false;
+            }
 
-        public bool TrySetPrimaryDisplay(string targetGdiDeviceName) => false;
+            var target = Sources.FirstOrDefault(s => string.Equals(s.GdiDeviceName, targetGdiDeviceName, StringComparison.OrdinalIgnoreCase));
+            if (target is null || target.IsPrimary)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < Sources.Count; i++)
+            {
+                bool isNewPrimary = string.Equals(Sources[i].GdiDeviceName, targetGdiDeviceName, StringComparison.OrdinalIgnoreCase);
+                Sources[i] = Sources[i] with
+                {
+                    PositionX = isNewPrimary ? 0 : 1920,
+                    PositionY = 0,
+                    IsPrimary = isNewPrimary
+                };
+            }
+
+            return true;
+        }
     }
 
     private sealed class FakeBrightnessGateway : IBrightnessHardwareGateway
