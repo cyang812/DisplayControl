@@ -81,7 +81,7 @@ public sealed class Win32BrightnessGateway(IDisplayTopologyGateway topologyGatew
 
                         var pct = BrightnessNormalizer.ToPercent(curRaw, maxRaw);
                         _handles[id] = new CachedExternalHandle(phys, maxRaw);
-                        discovered.Add(new ExternalMonitorInfo(id, friendly, maxRaw, pct));
+                        discovered.Add(new ExternalMonitorInfo(id, friendly, maxRaw, pct, mi.szDevice));
                     }
                     else
                     {

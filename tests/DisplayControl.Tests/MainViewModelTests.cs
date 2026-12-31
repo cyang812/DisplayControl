@@ -174,6 +174,10 @@ public class MainViewModelTests
         public void ApplyTopology(DisplayTopologyMode mode) => Current = mode;
         public IReadOnlyDictionary<string, IReadOnlyList<MonitorEndpointInfo>> QueryActiveMonitorEndpoints()
             => new Dictionary<string, IReadOnlyList<MonitorEndpointInfo>>();
+
+        public IReadOnlyList<DesktopDisplaySource> QueryDesktopDisplaySources() => [];
+
+        public bool TrySetPrimaryDisplay(string targetGdiDeviceName) => false;
     }
 
     private sealed class FakeBrightnessGateway : IBrightnessHardwareGateway

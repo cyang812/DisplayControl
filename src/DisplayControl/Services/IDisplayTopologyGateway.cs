@@ -13,6 +13,8 @@ public interface IDisplayTopologyGateway
     DisplayTopologyMode QueryCurrentTopology();
     void ApplyTopology(DisplayTopologyMode mode);
     IReadOnlyDictionary<string, IReadOnlyList<MonitorEndpointInfo>> QueryActiveMonitorEndpoints();
+    IReadOnlyList<DesktopDisplaySource> QueryDesktopDisplaySources();
+    bool TrySetPrimaryDisplay(string targetGdiDeviceName);
 }
 
 public static class MonitorEndpointResolver

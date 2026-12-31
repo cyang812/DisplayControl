@@ -4,4 +4,5 @@ public sealed record ExternalMonitorInfo(
     string Id,
     string FriendlyName,
     uint MaxRawBrightness,
-    int CurrentPercent);
+    int CurrentPercent,
+    string GdiDeviceName = "");

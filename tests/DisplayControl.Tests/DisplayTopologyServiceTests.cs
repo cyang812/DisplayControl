@@ -38,5 +38,9 @@ public class DisplayTopologyServiceTests
 
         public IReadOnlyDictionary<string, IReadOnlyList<MonitorEndpointInfo>> QueryActiveMonitorEndpoints()
             => new Dictionary<string, IReadOnlyList<MonitorEndpointInfo>>();
+
+        public IReadOnlyList<DesktopDisplaySource> QueryDesktopDisplaySources() => [];
+
+        public bool TrySetPrimaryDisplay(string targetGdiDeviceName) => false;
     }
 }
