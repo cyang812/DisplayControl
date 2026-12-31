@@ -35,6 +35,7 @@ public sealed class AppConfig
     public const uint ModWin = 0x0008;
 
     public const uint VkE = 0x45;
+    public const uint VkP = 0x50;
     public const uint VkUp = 0x26;
     public const uint VkDown = 0x28;
 
@@ -45,6 +46,13 @@ public sealed class AppConfig
         Modifiers = ModControl | ModAlt,
         VirtualKey = VkE,
         DisplayText = "Ctrl+Alt+E"
+    };
+
+    public HotkeyBinding TogglePrimaryHotkey { get; set; } = new()
+    {
+        Modifiers = ModControl | ModAlt,
+        VirtualKey = VkP,
+        DisplayText = "Ctrl+Alt+P"
     };
 
     public HotkeyBinding ExternalUpHotkey { get; set; } = new()
@@ -75,6 +83,12 @@ public sealed class AppConfig
             Modifiers = ModControl | ModAlt,
             VirtualKey = VkE,
             DisplayText = "Ctrl+Alt+E"
+        },
+        TogglePrimaryHotkey = new HotkeyBinding
+        {
+            Modifiers = ModControl | ModAlt,
+            VirtualKey = VkP,
+            DisplayText = "Ctrl+Alt+P"
         },
         ExternalUpHotkey = new HotkeyBinding
         {

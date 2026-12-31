@@ -79,6 +79,7 @@ public sealed class ConfigService(string configFilePath)
         {
             StepPercent = step,
             ToggleExtendHotkey = SanitizeHotkey(input.ToggleExtendHotkey, defaults.ToggleExtendHotkey),
+            TogglePrimaryHotkey = SanitizeHotkey(input.TogglePrimaryHotkey, defaults.TogglePrimaryHotkey),
             ExternalUpHotkey = SanitizeHotkey(input.ExternalUpHotkey, defaults.ExternalUpHotkey),
             ExternalDownHotkey = SanitizeHotkey(input.ExternalDownHotkey, defaults.ExternalDownHotkey),
             InternalUpHotkey = SanitizeHotkey(input.InternalUpHotkey, defaults.InternalUpHotkey),

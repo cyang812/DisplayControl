@@ -10,7 +10,8 @@ public enum HotkeyAction
     ExternalBrightnessUp = 2,
     ExternalBrightnessDown = 3,
     InternalBrightnessUp = 4,
-    InternalBrightnessDown = 5
+    InternalBrightnessDown = 5,
+    TogglePrimaryDisplay = 6
 }
 
 public interface IHotkeyService : IDisposable
@@ -60,6 +61,7 @@ public sealed class HotkeyService : IHotkeyService
         }
 
         TryBind(HotkeyAction.ToggleExtend, config.ToggleExtendHotkey);
+        TryBind(HotkeyAction.TogglePrimaryDisplay, config.TogglePrimaryHotkey);
         TryBind(HotkeyAction.ExternalBrightnessUp, config.ExternalUpHotkey);
         TryBind(HotkeyAction.ExternalBrightnessDown, config.ExternalDownHotkey);
         TryBind(HotkeyAction.InternalBrightnessUp, config.InternalUpHotkey);
