@@ -80,6 +80,42 @@ public class PrimaryDisplayServiceTests
     }
 
     [Fact]
+    public void TryApplyTransaction_WhenCommitFails_RestoresOriginalStagedPositions()
+    {
+        DesktopDisplaySource[] sources =
+        [
+            new(@"\\.\DISPLAY1", 0, 0, IsPrimary: true),
+            new(@"\\.\DISPLAY2", -497, -2160, IsPrimary: false)
+        ];
+
+        var stagedLog = new List<TranslatedDisplayPosition>();
+        bool ok = PrimaryDisplayLayoutCalculator.TryApplyTransaction(
+            sources,
+            @"\\.\DISPLAY2",
+            stage: pos =>
+            {
+                stagedLog.Add(pos);
+                return true;
+            },
+            commit: () => false);
+
+        Assert.False(ok);
+        Assert.Equal(4, stagedLog.Count);
+        Assert.Equal(new TranslatedDisplayPosition(@"\\.\DISPLAY1", 0, 0, SetAsPrimary: true), stagedLog[2]);
+        Assert.Equal(new TranslatedDisplayPosition(@"\\.\DISPLAY2", -497, -2160, SetAsPrimary: false), stagedLog[3]);
+    }
+
+    [Theory]
+    [InlineData(0x00000001u, true)]  // DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
+    [InlineData(0x00000005u, true)]  // ATTACHED_TO_DESKTOP | PRIMARY_DEVICE
+    [InlineData(0x00000009u, false)] // ATTACHED_TO_DESKTOP | MIRRORING_DRIVER
+    [InlineData(0x00000000u, false)] // Detached
+    public void IsEligibleDesktopDisplayFlags_ExcludesMirrorDriversAndDetachedAdapters(uint stateFlags, bool expected)
+    {
+        Assert.Equal(expected, PrimaryDisplayLayoutCalculator.IsEligibleDesktopDisplayFlags(stateFlags));
+    }
+
+    [Fact]
     public void CyclePrimaryScreen_OnlyActsInExtendModeAndCyclesBetweenInternalAndExternal()
     {
         var fake = new FakePrimaryTopologyGateway

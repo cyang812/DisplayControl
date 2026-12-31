@@ -20,6 +20,13 @@ public sealed record ActiveScreenTarget(
 
 public static class PrimaryDisplayLayoutCalculator
 {
+    private const uint DisplayDeviceAttachedToDesktop = 0x00000001;
+    private const uint DisplayDeviceMirroringDriver = 0x00000008;
+
+    public static bool IsEligibleDesktopDisplayFlags(uint stateFlags)
+        => (stateFlags & DisplayDeviceAttachedToDesktop) != 0
+           && (stateFlags & DisplayDeviceMirroringDriver) == 0;
+
     public static IReadOnlyList<TranslatedDisplayPosition> ComputeTranslation(
         IReadOnlyList<DesktopDisplaySource> sources,
         string targetGdiDeviceName)
@@ -73,15 +80,27 @@ public static class PrimaryDisplayLayoutCalculator
         {
             if (!stage(item))
             {
-                foreach (var orig in sources.OrderByDescending(s => s.IsPrimary))
-                {
-                    stage(new TranslatedDisplayPosition(orig.GdiDeviceName, orig.PositionX, orig.PositionY, orig.IsPrimary));
-                }
-
+                RestoreOriginalStaging(sources, stage);
                 return false;
             }
         }
 
-        return commit();
+        if (!commit())
+        {
+            RestoreOriginalStaging(sources, stage);
+            return false;
+        }
+
+        return true;
+    }
+
+    private static void RestoreOriginalStaging(
+        IReadOnlyList<DesktopDisplaySource> sources,
+        Func<TranslatedDisplayPosition, bool> stage)
+    {
+        foreach (var orig in sources.OrderByDescending(s => s.IsPrimary))
+        {
+            stage(new TranslatedDisplayPosition(orig.GdiDeviceName, orig.PositionX, orig.PositionY, orig.IsPrimary));
+        }
     }
 }

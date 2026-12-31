@@ -161,35 +161,46 @@ public sealed class DisplayConfigNative : IDisplayTopologyGateway
 
     public IReadOnlyList<DesktopDisplaySource> QueryDesktopDisplaySources()
     {
-        var list = new List<DesktopDisplaySource>();
+        TryQueryDesktopDisplaySources(out var list);
+        return list;
+    }
+
+    private static bool TryQueryDesktopDisplaySources(out List<DesktopDisplaySource> list)
+    {
+        list = [];
+        bool allReadable = true;
         var dd = new DISPLAY_DEVICEW { cb = Marshal.SizeOf<DISPLAY_DEVICEW>() };
 
         for (uint i = 0; EnumDisplayDevicesW(null, i, ref dd, 0); i++)
         {
-            if ((dd.StateFlags & DisplayDeviceAttachedToDesktop) != 0 && !string.IsNullOrWhiteSpace(dd.DeviceName))
+            if (PrimaryDisplayLayoutCalculator.IsEligibleDesktopDisplayFlags(dd.StateFlags)
+                && !string.IsNullOrWhiteSpace(dd.DeviceName))
             {
                 var dm = new DEVMODEW { dmSize = (ushort)Marshal.SizeOf<DEVMODEW>() };
-                int posX = 0;
-                int posY = 0;
                 if (EnumDisplaySettingsExW(dd.DeviceName, EnumCurrentSettings, ref dm, 0))
                 {
-                    posX = dm.dmPositionX;
-                    posY = dm.dmPositionY;
+                    bool isPrimary = (dd.StateFlags & DisplayDevicePrimaryDevice) != 0;
+                    list.Add(new DesktopDisplaySource(dd.DeviceName.Trim(), dm.dmPositionX, dm.dmPositionY, isPrimary));
                 }
-
-                bool isPrimary = (dd.StateFlags & DisplayDevicePrimaryDevice) != 0;
-                list.Add(new DesktopDisplaySource(dd.DeviceName.Trim(), posX, posY, isPrimary));
+                else
+                {
+                    allReadable = false;
+                }
             }
 
             dd = new DISPLAY_DEVICEW { cb = Marshal.SizeOf<DISPLAY_DEVICEW>() };
         }
 
-        return list;
+        return allReadable;
     }
 
     public bool TrySetPrimaryDisplay(string targetGdiDeviceName)
     {
-        var sources = QueryDesktopDisplaySources();
+        if (!TryQueryDesktopDisplaySources(out var sources))
+        {
+            return false;
+        }
+
         return PrimaryDisplayLayoutCalculator.TryApplyTransaction(
             sources,
             targetGdiDeviceName,
